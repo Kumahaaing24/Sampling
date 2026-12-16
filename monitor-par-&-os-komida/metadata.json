@@ -1,0 +1,6 @@
+{
+  "name": "Monitor PAR & OS KOMIDA",
+  "description": "Analisis batch laporan PDF Review Pendapatan Center KOMIDA untuk deteksi otomatis Naik PAR dan OS Berkurang.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
