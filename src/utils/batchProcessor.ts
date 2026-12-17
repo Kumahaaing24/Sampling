@@ -5,10 +5,12 @@ import type {
   DetilTransaksiRow,
   FileParseError,
   PendapatanMemberRow,
+  PendapatanSavingsRow,
   ReportKind,
   UploadedFileRecord,
 } from '../types/report';
 import { IrrelevantPdfError, parseKomidaPdf } from './pdfParser';
+import { parsePendapatanSpreadsheet } from './pendapatanSpreadsheetParser';
 import { parseDataTransferPdf, parseDataTransferSpreadsheet } from './transferParser';
 
 const BATCH_SIZE = 6;
@@ -59,6 +61,7 @@ interface UploadSourceItem {
 export interface BatchProcessResult {
   uploadedFiles: UploadedFileRecord[];
   pendapatanMembers: PendapatanMemberRow[];
+  pendapatanSavings: PendapatanSavingsRow[];
   detilRows: DetilTransaksiRow[];
   transferRows: DataTransferRow[];
   totalFilesProcessed: number;
@@ -85,7 +88,7 @@ async function collectSources(
   let ignoredNonPdfCount = 0;
   const sessionStamp = Date.now();
   let seq = 0;
-  const allowSpreadsheets = expectedKind === 'data_transfer';
+  const allowSpreadsheets = expectedKind === 'data_transfer' || expectedKind === 'pendapatan';
 
   // Sort files naturally so folder/multi-file uploads process deterministically
   const sortedFiles = [...files].sort((a, b) =>
@@ -191,6 +194,7 @@ export async function processUploadedFiles(
   const totalBatches = Math.max(1, Math.ceil(total / BATCH_SIZE));
   const uploadedFiles: UploadedFileRecord[] = [];
   const pendapatanMembers: PendapatanMemberRow[] = [];
+  const pendapatanSavings: PendapatanSavingsRow[] = [];
   const detilRows: DetilTransaksiRow[] = [];
   const transferRows: DataTransferRow[] = [];
   let successCount = 0;
@@ -222,6 +226,10 @@ export async function processUploadedFiles(
               source.ext === 'spreadsheet'
                 ? parseDataTransferSpreadsheet(buffer, source.name, source.fileId)
                 : await parseDataTransferPdf(buffer, source.name, source.fileId);
+            return { ok: true as const, parsed, fileName: source.name };
+          }
+          if (expectedKind === 'pendapatan' && source.ext === 'spreadsheet') {
+            const parsed = parsePendapatanSpreadsheet(buffer, source.name, source.fileId);
             return { ok: true as const, parsed, fileName: source.name };
           }
           const parsed = await parseKomidaPdf(buffer, source.name, source.fileId, expectedKind);
@@ -266,6 +274,7 @@ export async function processUploadedFiles(
             totalRowsEvaluated: parsed.members.length,
           });
           pendapatanMembers.push(...parsed.members);
+          pendapatanSavings.push(...parsed.savingsRows);
         } else if (parsed.kind === 'detil_transaksi') {
           uploadedFiles.push({
             fileId: parsed.fileId,
@@ -325,6 +334,7 @@ export async function processUploadedFiles(
   return {
     uploadedFiles,
     pendapatanMembers,
+    pendapatanSavings,
     detilRows,
     transferRows,
     totalFilesProcessed: processed,
