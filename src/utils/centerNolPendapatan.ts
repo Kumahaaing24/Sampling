@@ -1,3 +1,4 @@
+import * as XLSX from 'xlsx';
 import type {
   CenterNolPendapatanItem,
   PendapatanMemberRow,
@@ -330,4 +331,194 @@ export function buildCenterNolRecapText(items: CenterNolPendapatanItem[]): strin
   });
 
   return lines.join('\n').trim();
+}
+
+function extractIsoDateSlug(raw: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed === '-') return '';
+
+  const textDateMatch = trimmed.match(/(\d{1,2})\s+([A-Za-z]+)\s+(\d{2,4})/);
+  if (textDateMatch) {
+    const day = parseInt(textDateMatch[1], 10);
+    const monthIdx = MONTH_NAME_TO_INDEX[textDateMatch[2].toLowerCase()];
+    const rawYear = textDateMatch[3];
+    const year = parseInt(rawYear.length === 2 ? `20${rawYear}` : rawYear, 10);
+    if (monthIdx !== undefined && !Number.isNaN(day) && !Number.isNaN(year)) {
+      const mm = String(monthIdx + 1).padStart(2, '0');
+      const dd = String(day).padStart(2, '0');
+      return `${year}-${mm}-${dd}`;
+    }
+  }
+
+  const dmyMatch = trimmed.match(/(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})/);
+  if (dmyMatch) {
+    const day = parseInt(dmyMatch[1], 10);
+    const month = parseInt(dmyMatch[2], 10);
+    const rawYear = dmyMatch[3];
+    const year = parseInt(rawYear.length === 2 ? `20${rawYear}` : rawYear, 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31 && !Number.isNaN(year)) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  const ymdMatch = trimmed.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (ymdMatch) {
+    const year = parseInt(ymdMatch[1], 10);
+    const month = parseInt(ymdMatch[2], 10);
+    const day = parseInt(ymdMatch[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+
+  return '';
+}
+
+/**
+ * Export Center Nol Pendapatan list to a real Excel (.xlsx) file with:
+ * - Title row + optional transaction period row
+ * - Exact column order: Nama Staf | Nomor Center (@ text, keeps leading zeros) | Jumlah Anggota (#,##0) | Hari
+ * - Bottom TOTAL row with COUNTA (total centers) and SUM (total members) formulas
+ * - Auto-fitted column widths
+ */
+export function exportCenterNolToExcel(
+  items: CenterNolPendapatanItem[],
+  transactionDateLabel = ''
+): void {
+  if (items.length === 0) return;
+
+  // Derive transaction period label if not passed explicitly
+  let periodLabel = (transactionDateLabel || '').trim();
+  if (!periodLabel) {
+    const seen = new Set<string>();
+    const dates: string[] = [];
+    for (const item of items) {
+      if (!isUsableValue(item.hariTanggal)) continue;
+      const { hari, tanggal } = formatCompactHariTanggal(item.hariTanggal);
+      const formatted = tanggal ? `${hari}, ${tanggal}` : hari;
+      if (formatted && formatted !== '-' && !seen.has(formatted.toLowerCase())) {
+        seen.add(formatted.toLowerCase());
+        dates.push(formatted);
+      }
+    }
+    periodLabel = dates.join(' · ');
+  }
+
+  // Build rows array
+  const aoa: (string | number)[][] = [['DAFTAR CENTER NOL PENDAPATAN', '', '', '']];
+  const merges: XLSX.Range[] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 3 } }];
+
+  if (periodLabel) {
+    aoa.push([`Periode: ${periodLabel}`, '', '', '']);
+    merges.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 3 } });
+  }
+
+  aoa.push(['', '', '', '']);
+
+  const headerRowIdx = aoa.length;
+  aoa.push(['Nama Staf', 'Nomor Center', 'Jumlah Anggota', 'Hari']);
+
+  const dataStartRowIdx = aoa.length;
+  let totalAnggota = 0;
+
+  for (const item of items) {
+    const cleanStaf = isUsableValue(item.namaStaf) ? item.namaStaf.trim().toUpperCase() : '-';
+    const cleanCenter = (item.noCenter || '-')
+      .trim()
+      .replace(/^(?:CTR|CENTER)\s+/i, '');
+    const cleanHari =
+      item.hariMinggon && item.hariMinggon !== '-' ? item.hariMinggon.trim() : '-';
+    const anggota = Number.isFinite(item.jumlahAnggota) ? Math.round(item.jumlahAnggota) : 0;
+    totalAnggota += anggota;
+
+    aoa.push([cleanStaf, cleanCenter, anggota, cleanHari]);
+  }
+
+  const dataEndRowIdx = aoa.length - 1;
+  const totalRowIdx = aoa.length;
+  aoa.push(['TOTAL', items.length, totalAnggota, '']);
+
+  const worksheet = XLSX.utils.aoa_to_sheet(aoa);
+  worksheet['!merges'] = merges;
+
+  // Enforce strict Excel cell types & number formats on data rows
+  for (let r = dataStartRowIdx; r <= dataEndRowIdx; r++) {
+    // Col B (1): Nomor Center strictly as text ('@') so leading zeros (019, 037, 089) are preserved
+    const centerAddr = XLSX.utils.encode_cell({ r, c: 1 });
+    const centerCell = worksheet[centerAddr];
+    if (centerCell) {
+      centerCell.t = 's';
+      centerCell.v = String(centerCell.v ?? '');
+      centerCell.z = '@';
+    }
+
+    // Col C (2): Jumlah Anggota strictly as integer ('#,##0')
+    const countAddr = XLSX.utils.encode_cell({ r, c: 2 });
+    const countCell = worksheet[countAddr];
+    if (countCell) {
+      countCell.t = 'n';
+      countCell.v = Number(countCell.v) || 0;
+      countCell.z = '#,##0';
+    }
+  }
+
+  // Bottom TOTAL row with live Excel COUNTA and SUM formulas
+  const excelStartRow = dataStartRowIdx + 1;
+  const excelEndRow = dataEndRowIdx + 1;
+
+  const totalCenterAddr = XLSX.utils.encode_cell({ r: totalRowIdx, c: 1 });
+  worksheet[totalCenterAddr] = {
+    t: 'n',
+    f: `COUNTA(B${excelStartRow}:B${excelEndRow})`,
+    v: items.length,
+    z: '#,##0',
+  };
+
+  const totalAnggotaAddr = XLSX.utils.encode_cell({ r: totalRowIdx, c: 2 });
+  worksheet[totalAnggotaAddr] = {
+    t: 'n',
+    f: `SUM(C${excelStartRow}:C${excelEndRow})`,
+    v: totalAnggota,
+    z: '#,##0',
+  };
+
+  // Auto-fit column widths across headers, data rows, and total row
+  const minWidths = [22, 16, 17, 14];
+  const colWidths = [...minWidths];
+  for (let r = headerRowIdx; r <= totalRowIdx; r++) {
+    const row = aoa[r];
+    for (let c = 0; c < 4; c++) {
+      const len = String(row[c] ?? '').length + 4;
+      if (len > colWidths[c]) {
+        colWidths[c] = Math.min(len, 42);
+      }
+    }
+  }
+  worksheet['!cols'] = colWidths.map((wch) => ({ wch }));
+
+  // Subtle row heights for readability
+  const rowHeights: XLSX.RowInfo[] = [];
+  rowHeights[0] = { hpt: 22 };
+  if (periodLabel) rowHeights[1] = { hpt: 18 };
+  rowHeights[headerRowIdx] = { hpt: 20 };
+  rowHeights[totalRowIdx] = { hpt: 20 };
+  worksheet['!rows'] = rowHeights;
+
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Center Nol Pendapatan');
+
+  // Derive ISO date slug from file transaction date for filename
+  let dateSlug = '';
+  for (const item of items) {
+    dateSlug = extractIsoDateSlug(item.hariTanggal);
+    if (dateSlug) break;
+  }
+  if (!dateSlug && periodLabel) {
+    dateSlug = extractIsoDateSlug(periodLabel);
+  }
+
+  const fileName = dateSlug
+    ? `Daftar_Center_Nol_Pendapatan_${dateSlug}.xlsx`
+    : 'Daftar_Center_Nol_Pendapatan.xlsx';
+  XLSX.writeFile(workbook, fileName);
 }

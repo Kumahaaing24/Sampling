@@ -8,17 +8,22 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
   CenterNolPendapatanItem,
   CenterNolSortField,
   SortDirection,
 } from '../types/report';
-import { buildCenterNolRecapText } from '../utils/centerNolPendapatan';
+import {
+  buildCenterNolRecapText,
+  exportCenterNolToExcel,
+} from '../utils/centerNolPendapatan';
 import { formatCompactHariTanggal } from '../utils/formatters';
 
 interface CenterNolPendapatanViewProps {
   allItems: CenterNolPendapatanItem[];
+  transactionDateLabel?: string;
 }
 
 const PAGE_SIZE = 50;
@@ -35,6 +40,7 @@ const DAY_ORDER: Record<string, number> = {
 
 export const CenterNolPendapatanView: React.FC<CenterNolPendapatanViewProps> = ({
   allItems,
+  transactionDateLabel = '',
 }) => {
   const [hariFilter, setHariFilter] = useState<string>('Semua');
   const [sortField, setSortField] = useState<CenterNolSortField>('noCenter');
@@ -160,13 +166,13 @@ export const CenterNolPendapatanView: React.FC<CenterNolPendapatanViewProps> = (
 
   return (
     <div className="space-y-2 sm:space-y-2.5">
-      {/* Combined Hari Minggon Filter + Count + Salin Rekap Row */}
+      {/* Combined Hari Minggon Filter + Count + Salin Rekap + Download Excel Row */}
       <section
         aria-label="Filter Hari Minggon dan Aksi Center Nol Pendapatan"
         className="bg-white border border-slate-200 rounded-xl p-1.5 sm:px-3 sm:py-2 space-y-1.5 sm:space-y-0"
       >
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2">
-          <div className="min-w-0 sm:w-44">
+        <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.1fr)_minmax(0,1fr)] sm:flex sm:flex-wrap sm:items-center gap-1.5 sm:gap-2">
+          <div className="min-w-0 sm:w-40">
             <label htmlFor="filter-center-nol-hari" className="sr-only">
               Filter Hari Minggon
             </label>
@@ -175,7 +181,7 @@ export const CenterNolPendapatanView: React.FC<CenterNolPendapatanViewProps> = (
               aria-label="Filter Hari Minggon"
               value={hariFilter}
               onChange={(e) => setHariFilter(e.target.value)}
-              className="w-full min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 transition-colors"
+              className="w-full min-h-[32px] sm:min-h-[34px] px-1.5 sm:px-2.5 py-1 text-[11px] sm:text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15 transition-colors"
             >
               <option value="Semua">Semua</option>
               {availableDays.map((day) => (
@@ -209,28 +215,39 @@ export const CenterNolPendapatanView: React.FC<CenterNolPendapatanViewProps> = (
             )}
           </div>
 
-          <button
-            type="button"
-            disabled={filteredItems.length === 0}
-            onClick={handleCopyRecap}
-            title={`Salin Rekap Center Nol Pendapatan (${filteredItems.length})`}
-            className="w-full sm:w-auto sm:ml-auto min-w-0 min-h-[32px] sm:min-h-[34px] px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold rounded-lg border border-teal-600 text-teal-700 bg-white hover:bg-teal-50 disabled:opacity-40 disabled:pointer-events-none transition-colors inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap"
-          >
-            {copied ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" strokeWidth={2} />
-                <span className="truncate">Tersalin</span>
-              </>
-            ) : (
-              <>
-                <Copy className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
-                <span className="sm:hidden truncate">Salin Rekap ({filteredItems.length})</span>
-                <span className="hidden sm:inline">
-                  Salin Rekap ({filteredItems.length})
-                </span>
-              </>
-            )}
-          </button>
+          <div className="contents sm:flex sm:items-center sm:gap-1.5 sm:ml-auto">
+            <button
+              type="button"
+              disabled={filteredItems.length === 0}
+              onClick={handleCopyRecap}
+              title={`Salin Rekap Center Nol Pendapatan (${filteredItems.length})`}
+              className="w-full sm:w-auto min-w-0 min-h-[32px] sm:min-h-[34px] px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold rounded-lg border border-teal-600 text-teal-700 bg-white hover:bg-teal-50 disabled:opacity-40 disabled:pointer-events-none transition-colors inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap"
+            >
+              {copied ? (
+                <>
+                  <Check className="w-3.5 h-3.5 text-teal-700 shrink-0" strokeWidth={2} />
+                  <span className="truncate">Tersalin</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="hidden sm:block w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+                  <span className="truncate">Salin Rekap ({filteredItems.length})</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={filteredItems.length === 0}
+              onClick={() => exportCenterNolToExcel(filteredItems, transactionDateLabel)}
+              title="Download Daftar Center Nol Pendapatan (.xlsx)"
+              className="w-full sm:w-auto min-w-0 min-h-[32px] sm:min-h-[34px] px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold rounded-lg border border-teal-700 bg-teal-50 hover:bg-teal-100 text-teal-800 disabled:opacity-40 disabled:pointer-events-none transition-colors inline-flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap"
+            >
+              <FileSpreadsheet className="hidden sm:block w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+              <span className="sm:hidden truncate">Excel (.xlsx)</span>
+              <span className="hidden sm:inline">Download Excel (.xlsx)</span>
+            </button>
+          </div>
         </div>
 
         <div className="flex sm:hidden items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[11px] text-slate-500">

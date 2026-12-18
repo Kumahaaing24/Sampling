@@ -35,12 +35,16 @@ import type {
   UploadedFileRecord,
 } from './types/report';
 import { processUploadedFiles } from './utils/batchProcessor';
-import { evaluateCenterNolPendapatan } from './utils/centerNolPendapatan';
+import {
+  evaluateCenterNolPendapatan,
+  extractHariMinggon,
+} from './utils/centerNolPendapatan';
 import {
   buildRecapText,
   evaluateFindingsWithCrossMatch,
   evaluateSukarelaWithdrawals,
   exportDataTransferExcel,
+  formatCompactHariTanggal,
 } from './utils/formatters';
 import { evaluateHariRayaSampling } from './utils/hariRaya';
 
@@ -130,6 +134,7 @@ export default function App() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc');
   const [copied, setCopied] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmAction | null>(null);
+  const [listCollapseVersion, setListCollapseVersion] = useState(0);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -163,6 +168,7 @@ export default function App() {
     setProgress(INITIAL_PROGRESS);
     setFilters(INITIAL_FILTERS);
     setCopied(false);
+    setListCollapseVersion((v) => v + 1);
   }, []);
 
   const handleDeleteFile = useCallback((fileId: string) => {
@@ -303,6 +309,7 @@ export default function App() {
 
       setActiveUploadKind(null);
       setHasAnalyzed(true);
+      setListCollapseVersion((v) => v + 1);
     },
     []
   );
@@ -686,6 +693,71 @@ export default function App() {
     return { pendapatan, detil, transfer };
   }, [uploadedFiles]);
 
+  // Extract transaction Day & Date prioritizing Pendapatan files, falling back to Detail files
+  const transactionDateInfo = useMemo(() => {
+    const isUsableDate = (val?: string): boolean => {
+      const t = (val || '').trim();
+      return Boolean(t && t !== '-' && t !== 'Tidak Terdeteksi');
+    };
+
+    const formatFullHariTanggal = (raw: string): string => {
+      const { hari, tanggal } = formatCompactHariTanggal(raw);
+      if (tanggal) {
+        return `${hari}, ${tanggal}`;
+      }
+      const derivedDay = extractHariMinggon(raw);
+      if (derivedDay && derivedDay !== '-' && derivedDay.toLowerCase() !== hari.toLowerCase()) {
+        return `${derivedDay}, ${hari}`;
+      }
+      return hari;
+    };
+
+    const collectDates = (rawList: string[]): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      for (const raw of rawList) {
+        if (!isUsableDate(raw)) continue;
+        const formatted = formatFullHariTanggal(raw);
+        if (!formatted || formatted === '-') continue;
+        const key = formatted.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(formatted);
+        }
+      }
+      return out;
+    };
+
+    const pendapatanRawDates = [
+      ...uploadedFiles.filter((f) => f.kind === 'pendapatan').map((f) => f.hariTanggal),
+      ...pendapatanMembers.map((m) => m.hariTanggal),
+      ...pendapatanSavings.map((s) => s.hariTanggal),
+    ];
+    let uniqueDates = collectDates(pendapatanRawDates);
+
+    if (uniqueDates.length === 0) {
+      const detailRawDates = uploadedFiles
+        .filter((f) => f.kind === 'detil_transaksi')
+        .map((f) => f.hariTanggal);
+      uniqueDates = collectDates(detailRawDates);
+    }
+
+    if (uniqueDates.length === 0) {
+      return { label: '', tooltip: '' };
+    }
+    if (uniqueDates.length === 1) {
+      return { label: uniqueDates[0], tooltip: uniqueDates[0] };
+    }
+    if (uniqueDates.length === 2) {
+      const joined = `${uniqueDates[0]} · ${uniqueDates[1]}`;
+      return { label: joined, tooltip: joined };
+    }
+    return {
+      label: `${uniqueDates[0]} (+${uniqueDates.length - 1} tgl)`,
+      tooltip: uniqueDates.join(' · '),
+    };
+  }, [uploadedFiles, pendapatanMembers, pendapatanSavings]);
+
   // Overall Summary Metrics (exclude checked Transfer rows from Naik PAR totals)
   const summaryStats = useMemo(() => {
     let parBaruCount = 0;
@@ -880,6 +952,8 @@ export default function App() {
               turunParOsTotal={summaryStats.turunParOsTotal}
               sukarelaCount={sukarelaSummary.count}
               sukarelaTotal={sukarelaSummary.total}
+              transactionDateLabel={transactionDateInfo.label}
+              transactionDateTooltip={transactionDateInfo.tooltip}
               onSelectSukarelaTab={() => setActiveTab('sukarela')}
             />
 
@@ -887,7 +961,7 @@ export default function App() {
               <UploadedFileList
                 files={uploadedFiles}
                 onDeleteFile={requestDeleteFile}
-                onResetAll={requestResetAll}
+                collapseTrigger={listCollapseVersion}
               />
             )}
 
@@ -1157,7 +1231,10 @@ export default function App() {
                     )}
                   </div>
                 ) : (
-                  <CenterNolPendapatanView allItems={centerNolItems} />
+                  <CenterNolPendapatanView
+                    allItems={centerNolItems}
+                    transactionDateLabel={transactionDateInfo.label}
+                  />
                 )}
               </>
             )}
